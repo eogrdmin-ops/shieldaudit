@@ -1,0 +1,13 @@
+{
+  "name": "shieldaudit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-only privacy leak checker and selective-disclosure receipts for AnomaPay payment batches on BNB Chain.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/audit.test.mjs",
+    "serve": "python3 -m http.server 8000"
+  },
+  "engines": { "node": ">=19" }
+}

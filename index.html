@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Local-only privacy leak checker and selective-disclosure receipts for AnomaPay payment batches on BNB Chain.">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>ShieldAudit — Privacy leak checker for AnomaPay on BNB Chain</title>
+<style>
+  :root{--bg:#0b0e13;--card:#141a22;--line:#26303d;--text:#e8eef4;--muted:#93a3b4;--accent:#f0b90b;--bad:#ff6b6b;--mid:#ffb454;--good:#3ddc97}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  main{max-width:920px;margin:0 auto;padding:28px 18px 60px}
+  h1{font-size:30px;margin:0 0 6px} h1 span{color:var(--accent)}
+  .sub{color:var(--muted);line-height:1.55;margin:0 0 18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:14px 0}
+  textarea{width:100%;min-height:150px;background:#0d1117;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;font-family:ui-monospace,monospace;font-size:13px}
+  button{background:var(--accent);color:#111;border:0;border-radius:10px;padding:11px 18px;font-weight:700;cursor:pointer;margin:8px 8px 0 0}
+  button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+  .score{font-size:44px;font-weight:800} .grade{color:var(--muted);font-weight:700;letter-spacing:.06em}
+  .finding{border-left:4px solid var(--mid);padding:10px 14px;margin:10px 0;background:#10161e;border-radius:0 10px 10px 0}
+  .finding.high{border-color:var(--bad)} .finding.low{border-color:var(--good)}
+  .finding b{display:block;margin-bottom:4px} .finding p{margin:3px 0;color:var(--muted);line-height:1.5;font-size:14px}
+  .finding .fix{color:var(--text)} pre{background:#0d1117;border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;font-size:12px;line-height:1.5}
+  table{width:100%;border-collapse:collapse;font-size:14px} td,th{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}
+  th{color:var(--muted)} .honest{border:1px dashed var(--accent)}
+  select,input{background:#0d1117;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px}
+  @media(max-width:640px){h1{font-size:24px}.score{font-size:36px}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Shield<span>Audit</span></h1>
+  <p class="sub">A shielded pool hides the transfer — but amounts, timing, memos and reused addresses can still
+  link you at the edges. ShieldAudit checks your AnomaPay payment batch <b>before</b> you send it on BNB Chain,
+  entirely in your browser. Nothing is uploaded. No wallet, no keys, no funds.</p>
+
+  <section class="card">
+    <h2>1 · Paste a payment batch (CSV)</h2>
+    <textarea id="csv" aria-label="Payment CSV"></textarea>
+    <div>
+      <button id="analyze">Run privacy audit</button>
+      <button id="sample" class="ghost">Load leaky sample</button>
+      <button id="clean" class="ghost">Load clean sample</button>
+    </div>
+    <div id="result" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>2 · Selective-disclosure receipt</h2>
+    <p class="sub">Prove to an auditor that <b>one</b> payment was in the committed batch — without revealing the others.
+    Merkle commitment over salted SHA-256 record hashes, generated locally.</p>
+    <label>Reveal row # <input id="reveal" type="number" value="2" min="0" style="width:70px"></label>
+    <button id="pack">Generate disclosure pack</button>
+    <button id="verify" class="ghost">Verify pack</button>
+    <pre id="packOut">Run the audit first, then generate a pack.</pre>
+  </section>
+
+  <section class="card">
+    <h2>What AnomaPay hides — and what it doesn't</h2>
+    <table>
+      <tr><th>Stage</th><th>Public?</th><th>What an observer sees</th></tr>
+      <tr><td>Deposit (mint)</td><td>Yes</td><td>Your EVM address, token, amount entering the pool</td></tr>
+      <tr><td>Shielded transfer</td><td>No</td><td>Sender, amount and recipient stay hidden in the pool</td></tr>
+      <tr><td>Withdrawal (burn)</td><td>Yes</td><td>Receiving EVM address, token, amount leaving the pool</td></tr>
+      <tr><td>Your CSV / memos / timing</td><td>Your responsibility</td><td>Exactly what ShieldAudit checks before you submit</td></tr>
+    </table>
+  </section>
+
+  <section class="card honest">
+    <h2>Honest limits</h2>
+    <p class="sub">ShieldAudit is a pre-flight audit and disclosure tool. It does <b>not</b> send shielded
+    transactions: real AnomaPay mint/transfer/burn needs the official SDK, backend access and your own funds.
+    Privacy is not tax exemption — payroll reporting duties still apply. Demo addresses in the sample are not real Pay Addresses.</p>
+  </section>
+</main>
+<script type="module">
+import { parseCSV, analyzePayments, SAMPLE_CSV, buildDisclosurePack, verifyDisclosurePack } from "./src/audit.mjs";
+
+const $ = (id) => document.getElementById(id);
+let lastRows = [], lastPack = null;
+$("csv").value = SAMPLE_CSV;
+
+const CLEAN = `recipient,amount,token,memo,scheduledAt
+${Array.from({length:8},(_,i)=>`pay-addr-demo-${i},1000,USDT,,2027-01-0${1+i}T0${i}:00:00Z`).join("\n")}`;
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+function run() {
+  lastRows = parseCSV($("csv").value);
+  const r = analyzePayments(lastRows);
+  const box = $("result");
+  box.replaceChildren();
+  const head = el("p");
+  head.append(el("span", "score", String(r.score)), el("span", "grade", ` / 100 · ${r.grade}`));
+  box.append(head);
+  if (!r.findings.length) {
+    box.append(el("p", null, "No leaks found in this batch. Still separate deposit and withdrawal timing/amounts."));
+  }
+  for (const f of r.findings) {
+    const d = el("div", `finding ${f.severity}`);
+    d.append(el("b", null, `[${f.severity.toUpperCase()}] ${f.title}`),
+             el("p", null, f.detail),
+             el("p", "fix", `Fix: ${f.fix}`));
+    box.append(d);
+  }
+}
+$("analyze").onclick = run;
+$("sample").onclick = () => { $("csv").value = SAMPLE_CSV; run(); };
+$("clean").onclick = () => { $("csv").value = CLEAN; run(); };
+$("pack").onclick = async () => {
+  if (!lastRows.length) run();
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join("");
+  try {
+    lastPack = await buildDisclosurePack(lastRows, Number($("reveal").value), salt);
+    $("packOut").textContent = JSON.stringify(lastPack, null, 2);
+  } catch (e) { $("packOut").textContent = "Error: " + e.message; }
+};
+$("verify").onclick = async () => {
+  if (!lastPack) { $("packOut").textContent = "Generate a pack first."; return; }
+  const ok = await verifyDisclosurePack(lastPack);
+  $("packOut").textContent = (ok ? "✓ VERIFIED — revealed payment belongs to the committed batch.\n\n" : "✗ FAILED — pack does not match the commitment.\n\n") + JSON.stringify(lastPack, null, 2);
+};
+run();
+</script>
+</body>
+</html>
